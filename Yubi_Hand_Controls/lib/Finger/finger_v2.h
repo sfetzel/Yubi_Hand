@@ -21,6 +21,11 @@ public:
     unsigned long lastUpdateTime;
     float stepAccumulator;
 
+    //### Stall detection (software-only) ##############################
+    bool halted;                      //True while the finger is halted due to a stall
+    unsigned long moveStartTime;       //millis() timestamp of the current move
+    unsigned long stallTimeoutMs;      //Time a move may run before it is considered stalled
+
     void init(int _pin, int _lower, int _upper, int _default, float _speed = 1);
     void turnOn();
     void turnOff();

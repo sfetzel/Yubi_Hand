@@ -10,7 +10,25 @@ static const int fingers_lowerLimits_pos[FINGER_NUM] = {1100,1100,1100,1100,1100
 
 static const int fingers_commands_pos[2] = {0,90};
 
+//### Stall detection tuning #########################################
+// Time (ms) a move may run toward its target before it is considered stalled.
+// A physical stall (finger pressing against an object) prevents the servo from
+// reaching the commanded position, so the move simply takes too long. Since the
+// ESP32 has no motor-velocity feedback, elapsed time is used as the stall signal.
+static const unsigned long FINGER_STALL_TIMEOUT_MS = 1500;
+
 Finger fingers[FINGER_NUM];
+
+//Halts all fingers: freezes each finger at its current position until a new
+//setPos() command is issued. Called when any finger stalls.
+static void halt_all_fingers(){
+    for(int i=0; i<FINGER_NUM; i++){
+        fingers[i].halted = true;
+        fingers[i].targetPos = fingers[i].currentPos;
+        fingers[i].stepAccumulator = 0.0f;
+    }
+    Serial.println("Stall detected - all fingers halted");
+}
 
 //### Class finger functions ###########################################
 void Finger::init(int _pin, int _lower, int _upper, int _default, float _speed){
@@ -27,6 +45,12 @@ void Finger::init(int _pin, int _lower, int _upper, int _default, float _speed){
     targetPos = currentPos;
 
     servoOn = false;
+
+    //Stall detection state: start cleared. A move only begins on a setPos()
+    //command, which stamps moveStartTime and clears any previous halt.
+    halted = false;
+    moveStartTime = millis();
+    stallTimeoutMs = FINGER_STALL_TIMEOUT_MS;
 
     turnOn();
 }
@@ -58,6 +82,10 @@ void Finger::setPos(float angleDeg){
     targetPos = _convertAngles(angleDeg);
     lastUpdateTime = millis();
     stepAccumulator = 0.0f;
+
+    //A new command clears a previous halt and restarts the stall timer
+    halted = false;
+    moveStartTime = millis();
 }
 
 void Finger::setDuration(int input_speed){
@@ -71,8 +99,17 @@ void Finger::move(int value){
 }
 
 void Finger::step(){
+    if(halted) return;
     if(currentPos == targetPos) return;
-    
+
+    //Stall check: if the move has been running past the timeout without reaching
+    //the target, the finger is assumed to be blocked (touching an object) and
+    //all fingers are halted globally.
+    if(millis() - moveStartTime > stallTimeoutMs){
+        halt_all_fingers();
+        return;
+    }
+
     stepAccumulator += speed;
 
     int step = (int)stepAccumulator;
